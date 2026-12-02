@@ -76,8 +76,9 @@ describe('Active Journals (feedback #88)', () => {
             bot.client.channels = { fetch: jest.fn().mockResolvedValue(journal) };
             bot.alphabetizeJournalsInCategory = jest.fn().mockResolvedValue(undefined);
             const guild = makeGuild([archiveWithPerms, journal]);
-            const created = { id: 'new-active', setPosition: jest.fn().mockResolvedValue(undefined) };
+            const created = { id: 'new-active', type: ChannelType.GuildCategory, name: 'Active Journals', position: 9 };
             guild.channels.create.mockResolvedValue(created);
+            guild.channels.setPositions = jest.fn().mockResolvedValue(undefined);
 
             await bot.activateJournal(guild, 'user-1');
 
@@ -86,7 +87,11 @@ describe('Active Journals (feedback #88)', () => {
                 type: ChannelType.GuildCategory,
                 permissionOverwrites: [{ id: 'role-1', allow: 1n, deny: 2n }],
             });
-            expect(created.setPosition).toHaveBeenCalledWith(4);
+            // Placed just above the archive category, in one bulk reorder
+            expect(guild.channels.setPositions).toHaveBeenCalledWith([
+                { channel: 'new-active', position: 0 },
+                { channel: 'archive-cat', position: 1 },
+            ]);
             expect(journal.setParent).toHaveBeenCalledWith('new-active', { lockPermissions: false });
         });
 

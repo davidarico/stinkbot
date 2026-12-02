@@ -202,34 +202,6 @@ async handleCreate(message) {
         type: ChannelType.GuildCategory,
     });
 
-    // Position the category at the top of existing game categories
-    try {
-        // Find all existing game categories (that match our naming pattern)
-        const existingGameCategories = message.guild.channels.cache
-            .filter(channel => 
-                channel.type === ChannelType.GuildCategory && 
-                channel.id !== category.id && // Exclude the newly created category
-                (
-                    (config.game_name && channel.name.includes(`${config.game_name} Game`)) ||
-                    (!config.game_name && channel.name.match(/^Game \d+$/))
-                )
-            )
-            .sort((a, b) => a.position - b.position); // Sort by current position
-
-        if (existingGameCategories.size > 0) {
-            // Get the position of the first (topmost) existing game category
-            const topGameCategory = existingGameCategories.first();
-            const targetPosition = topGameCategory.position;
-            
-            // Move our new category to that position (this will push others down)
-            await category.setPosition(targetPosition);
-            console.log(`Positioned new category "${categoryName}" at position ${targetPosition}`);
-        }
-    } catch (error) {
-        console.error('Error positioning category:', error);
-        // Continue even if positioning fails - category is still created
-    }
-
     // Create mod chat channel
     const modRole = message.guild.roles.cache.find(r => r.name === 'Mod');
     if (!modRole) {
@@ -387,85 +359,13 @@ async handleCreate(message) {
         [signupMessage.id, gameId]
     );
 
-    // Move all journal categories to be positioned after the new game category for better organization
+    // New game above the earlier games, journal categories right under it (one bulk reorder;
+    // see category-order.js for why it isn't done category by category)
     try {
-        const journalCategories = message.guild.channels.cache.filter(
-            channel => channel.type === ChannelType.GuildCategory && 
-            (channel.name === 'Journals' || channel.name.startsWith('Journals (') || channel.name === this.ACTIVE_JOURNALS_CATEGORY)
-        );
-
-        if (journalCategories.size > 0) {
-            console.log(`Moving ${journalCategories.size} journal categories after new game category`);
-            
-            // Sort journal categories alphabetically
-            const sortedJournalCategories = Array.from(journalCategories.values()).sort((a, b) => {
-                return a.name.localeCompare(b.name);
-            });
-            
-            // Move each journal category to be positioned after the game category in alphabetical order
-            let position = category.position + 1;
-            for (const journalCategory of sortedJournalCategories) {
-                // Move the journal category
-                await journalCategory.setPosition(position);
-                console.log(`Moved journal category "${journalCategory.name}" to position ${position}`);
-                
-                // Poll for position confirmation with 10 second timeout
-                let confirmed = false;
-                let attempts = 0;
-                const maxAttempts = 10; // 10 seconds total
-                
-                while (!confirmed && attempts < maxAttempts) {
-                    // Wait 1 second before checking
-                    await new Promise(resolve => setTimeout(resolve, 1000));
-                    
-                    // Refresh the Discord cache
-                    await message.guild.channels.fetch();
-                    
-                    // Check if the position has been updated
-                    const refreshedCategory = message.guild.channels.cache.get(journalCategory.id);
-                    if (refreshedCategory && refreshedCategory.position === position) {
-                        console.log(`✅ Confirmed "${journalCategory.name}" is now at position ${position} (attempt ${attempts + 1})`);
-                        confirmed = true;
-                    } else {
-                        attempts++;
-                        console.log(`⏳ Waiting for "${journalCategory.name}" to reach position ${position}... (attempt ${attempts}/${maxAttempts})`);
-                    }
-                }
-                
-                if (!confirmed) {
-                    console.warn(`⚠️ "${journalCategory.name}" may not have moved to position ${position} correctly after ${maxAttempts} attempts`);
-                }
-                
-                position++;
-            }
-            
-            // Final verification after all moves are complete
-            await message.guild.channels.fetch();
-            const finalJournalCategories = message.guild.channels.cache.filter(
-                channel => channel.type === ChannelType.GuildCategory && 
-                (channel.name === 'Journals' || channel.name.startsWith('Journals (') || channel.name === this.ACTIVE_JOURNALS_CATEGORY)
-            );
-            
-            const finalPositions = Array.from(finalJournalCategories.values())
-                .sort((a, b) => a.position - b.position)
-                .map(cat => `${cat.name} (pos: ${cat.position})`);
-            
-            console.log(`Final journal category positions: ${finalPositions.join(', ')}`);
-            
-            // Check if they're properly grouped after the new game
-            const newGamePosition = category.position;
-            const journalPositions = Array.from(finalJournalCategories.values()).map(cat => cat.position);
-            const allAfterNewGame = journalPositions.every(pos => pos > newGamePosition);
-            
-            if (allAfterNewGame) {
-                console.log(`✅ All journal categories are properly positioned after the new game`);
-            } else {
-                console.warn(`⚠️ Some journal categories may not be positioned correctly after the new game`);
-            }
-        }
+        await this.positionNewGameCategories(message.guild, category, serverId, config);
     } catch (error) {
-        console.error('Error moving journal categories after game category:', error);
-        // Continue even if moving journal categories fails - game is still created successfully
+        console.error(`Error positioning the new game and journal categories in ${message.guild.name}:`, error);
+        // Continue even if positioning fails - game is still created successfully
     }
 },
 

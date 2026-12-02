@@ -55,7 +55,7 @@ async handleJournal(message, args) {
                 if (currentGameCategory) {
                     const targetPosition = currentGameCategory.position + 1;
                     await targetCategory.setPosition(targetPosition);
-                    console.log(`Positioned Journals category at position ${targetPosition}`);
+                    this.logJournal(message.guild, `Positioned Journals category at position ${targetPosition}`);
                 }
             } catch (error) {
                 console.error('Error positioning Journals category:', error);
@@ -207,7 +207,7 @@ async ensureUserHasJournal(message, user) {
                     if (currentGameCategory) {
                         const targetPosition = currentGameCategory.position + 1;
                         await targetCategory.setPosition(targetPosition);
-                        console.log(`Positioned Journals category at position ${targetPosition}`);
+                        this.logJournal(message.guild, `Positioned Journals category at position ${targetPosition}`);
                     }
                 } catch (error) {
                     console.error('Error positioning Journals category:', error);
@@ -788,7 +788,7 @@ async handleBalanceJournals(message) {
                 await progressMsg.edit(`📝 Renaming "Journals" category to "${categoryName}"...`);
                 await originalJournalsCategory.setName(categoryName);
                 category = originalJournalsCategory;
-                console.log(`📝 Renamed "Journals" to "${categoryName}"`);
+                this.logJournal(message.guild, `Renamed "Journals" to "${categoryName}"`);
             } else {
                 // For subsequent categories, create new ones
                 category = message.guild.channels.cache.find(
@@ -802,11 +802,14 @@ async handleBalanceJournals(message) {
                         name: categoryName,
                         type: ChannelType.GuildCategory,
                     });
-                    
-                    // Position it after the previous category (which is now properly named)
-                    if (i > 0 && newCategories[i - 1]) {
-                        await category.setPosition(newCategories[i - 1].position + 1);
-                    }
+                    this.logJournal(message.guild, `Wolf.balance_journals created journal category "${categoryName}"`);
+
+                    // Discord creates it at the bottom of the server: put it after the previous
+                    // new category, or (the first one) where the old journal categories are
+                    await this.placeNewJournalCategory(message.guild, category, {
+                        previous: newCategories[i - 1] || null,
+                        existing: [...journalCategories.values()],
+                    }, 'Wolf.balance_journals');
                 }
             }
             
@@ -842,7 +845,7 @@ async handleBalanceJournals(message) {
                         targetCategory: newCategories[i]
                     });
                     
-                    console.log(`Moved journal "${journal.name}" to category "${newCategories[i].name}"`);
+                    this.logJournal(message.guild, `Moved journal "${journal.name}" to category "${newCategories[i].name}"`);
                 }
             }
         }
@@ -946,9 +949,11 @@ async handleBalanceJournals(message) {
         await progressMsg.edit(`🧹 Cleaning up empty categories...`);
         for (const category of journalCategories.values()) {
             if (category.name !== 'Journals' && category.children?.cache.size === 0) {
+                this.logJournal(message.guild, `Wolf.balance_journals deleting empty journal category "${category.name}"`);
                 await category.delete();
             }
         }
+        this.logJournal(message.guild, `Category order after Wolf.balance_journals: ${this.describeCategoryOrder(message.guild)}`);
 
         const embed = new EmbedBuilder()
             .setTitle('📚 Journal Categories Balanced')
@@ -1355,7 +1360,14 @@ async performJournalRebalancing(guild, allJournalChannels, journalCategories) {
         return; // No rebalancing needed
     }
 
-    console.log(`🔄 Rebalancing ${totalJournals} journals into ${numCategoriesNeeded} categories...`);
+    const categorySizes = [...journalCategories.values()].map(category => {
+        const count = guild.channels.cache.filter(
+            channel => channel.parent?.id === category.id && channel.name.endsWith('-journal')
+        ).size;
+        return `"${category.name}" ${count}`;
+    }).join(', ');
+    this.logJournal(guild, `Rebalancing ${totalJournals} journals into ${numCategoriesNeeded} categories of up to ${journalsPerCategory} (now: ${categorySizes})`);
+    this.logJournal(guild, `Category order before rebalance: ${this.describeCategoryOrder(guild)}`);
 
     // Handle category creation/renaming for proper alphabetical order
     const newCategories = [];
@@ -1394,7 +1406,7 @@ async performJournalRebalancing(guild, allJournalChannels, journalCategories) {
             // For the first category, rename the existing "Journals" category
             await originalJournalsCategory.setName(categoryName);
             category = originalJournalsCategory;
-            console.log(`📝 Renamed "Journals" to "${categoryName}"`);
+            this.logJournal(guild, `Renamed "Journals" to "${categoryName}"`);
         } else {
             // For subsequent categories, create new ones
             category = guild.channels.cache.find(
@@ -1408,11 +1420,14 @@ async performJournalRebalancing(guild, allJournalChannels, journalCategories) {
                     type: ChannelType.GuildCategory,
                     permissionOverwrites: categoryPermissionOverwrites,
                 });
-                
-                // Position it after the previous category (which is now properly named)
-                if (i > 0 && newCategories[i - 1]) {
-                    await category.setPosition(newCategories[i - 1].position + 1);
-                }
+                this.logJournal(guild, `Created journal category "${categoryName}"`);
+
+                // Discord creates it at the bottom of the server: put it after the previous
+                // new category, or (the first one) where the old journal categories are
+                await this.placeNewJournalCategory(guild, category, {
+                    previous: newCategories[i - 1] || null,
+                    existing: [...journalCategories.values()],
+                }, 'Journal rebalance');
             }
         }
         
@@ -1444,7 +1459,7 @@ async performJournalRebalancing(guild, allJournalChannels, journalCategories) {
                     targetCategory: newCategories[i]
                 });
                 
-                console.log(`Moved journal "${journal.name}" to category "${newCategories[i].name}"`);
+                this.logJournal(guild, `Moved journal "${journal.name}" to category "${newCategories[i].name}"`);
             }
         }
     }
@@ -1539,10 +1554,12 @@ async performJournalRebalancing(guild, allJournalChannels, journalCategories) {
     // Clean up old empty categories (except the original 'Journals' category)
     for (const category of journalCategories.values()) {
         if (category.name !== 'Journals' && category.children?.cache.size === 0) {
+            this.logJournal(guild, `Deleting empty journal category "${category.name}"`);
             await category.delete();
         }
     }
 
+    this.logJournal(guild, `Category order after rebalance: ${this.describeCategoryOrder(guild)}`);
     console.log(`✅ Rebalanced ${totalJournals} journals: moved ${movedCount} journals into ${numCategoriesNeeded} categories`);
 },
 

@@ -69,15 +69,14 @@ async ensureActiveJournalsCategory(guild) {
         permissionOverwrites,
     });
 
+    this.logJournal(guild, `Created "${ACTIVE_JOURNALS_CATEGORY}" category`);
     if (firstArchiveCategory) {
         try {
-            await category.setPosition(firstArchiveCategory.position);
+            await this.moveCategories(guild, [category], { before: firstArchiveCategory }, `New "${ACTIVE_JOURNALS_CATEGORY}"`);
         } catch (error) {
             console.error('Error positioning Active Journals category:', error);
         }
     }
-
-    console.log(`📔 Created "${ACTIVE_JOURNALS_CATEGORY}" category in ${guild.name}`);
     return category;
 },
 
@@ -117,7 +116,10 @@ async activateJournal(guild, userId, { sort = true } = {}) {
         if (!(await this.isActiveJournalsEnabled(guild.id))) return false;
 
         const journal = await this.fetchJournalChannel(guild, userId);
-        if (!journal) return false;
+        if (!journal) {
+            this.logJournal(guild, `No journal found for ${userId} - nothing to move to "${ACTIVE_JOURNALS_CATEGORY}"`);
+            return false;
+        }
 
         const activeCategory = await this.ensureActiveJournalsCategory(guild);
         if (journal.parentId === activeCategory.id) return false;
@@ -128,11 +130,12 @@ async activateJournal(guild, userId, { sort = true } = {}) {
             return false;
         }
 
+        const fromName = journal.parent?.name ?? 'no category';
         await this.moveJournalToCategory(journal, activeCategory);
         if (sort) {
             await this.alphabetizeJournalsInCategory(guild, activeCategory);
         }
-        console.log(`📔 Moved ${journal.name} to "${ACTIVE_JOURNALS_CATEGORY}"`);
+        this.logJournal(guild, `Moved ${journal.name} from "${fromName}" to "${ACTIVE_JOURNALS_CATEGORY}"`);
         return true;
     } catch (error) {
         console.error(`Error moving journal of ${userId} to "${ACTIVE_JOURNALS_CATEGORY}":`, error);
@@ -172,10 +175,16 @@ async returnJournalToArchive(guild, journal) {
             name: 'Journals',
             type: ChannelType.GuildCategory,
         });
+        this.logJournal(guild, 'No archive journal category found - created "Journals"');
+        const activeCategory = this.getActiveJournalsCategory(guild);
+        if (activeCategory) {
+            await this.placeNewJournalCategory(guild, targetCategory, { previous: activeCategory }, 'New "Journals"');
+        }
     }
 
+    const fromName = journal.parent?.name ?? 'no category';
     await this.moveJournalToCategory(journal, targetCategory);
-    console.log(`📔 Moved ${journal.name} back to "${targetCategory.name}"`);
+    this.logJournal(guild, `Moved ${journal.name} from "${fromName}" back to "${targetCategory.name}"`);
     return targetCategory;
 },
 

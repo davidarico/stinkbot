@@ -159,6 +159,16 @@ class WerewolfBot {
         try {
             if (!newChannel?.guild) return;
 
+            // Discord's audit log doesn't record position changes, so log every journal
+            // category move here, and whether a bot reorder (category-order.js) caused it
+            if (this.isJournalCategory(newChannel) && oldChannel?.rawPosition !== newChannel.rawPosition) {
+                const cause = this.wasCategoryReorderedByBot(newChannel.guild.id)
+                    ? 'bot reorder'
+                    : 'not a bot reorder - a manual drag, or a side effect of another category being created, deleted or moved';
+                this.logJournal(newChannel.guild,
+                    `Journal category "${newChannel.name}" position ${oldChannel?.rawPosition} -> ${newChannel.rawPosition} (${cause})`);
+            }
+
             // A journal moved between categories (the case feedback #93 describes)
             if (this.isJournalTreeChannel(newChannel) && oldChannel?.parentId !== newChannel.parentId) {
                 // The bot's own Active Journals moves keep the journal's permissions intact
@@ -470,6 +480,7 @@ Object.assign(WerewolfBot.prototype,
     require('./handlers/players'),
     require('./handlers/journal'),
     require('./handlers/journal-active'),
+    require('./handlers/category-order'),
     require('./handlers/archive'),
     require('./handlers/channels'),
     require('./handlers/permissions-audit'),
