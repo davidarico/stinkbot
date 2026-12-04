@@ -5,6 +5,7 @@ const { createAwsSigv4Signer } = require('@opensearch-project/opensearch/aws');
 const { S3Client } = require('@aws-sdk/client-s3');
 const { ChannelType } = require('discord.js');
 const OpenAI = require('openai');
+const { resolveCommand } = require('./command-names');
 
 class WerewolfBot {
     constructor(client, db, archiveDb) {
@@ -208,8 +209,8 @@ class WerewolfBot {
             return;
         }
 
-        const args = message.content.slice(prefix.length).trim().split(/ +/);
-        const command = args.shift().toLowerCase();
+        // Underscores and spaces in command names are optional: Wolf.ia self, Wolf.speedcheck
+        const { command, args } = resolveCommand(message.content.slice(prefix.length).trim().split(/ +/));
 
         // Commands that anyone can use
         const playerCommands = ['in', 'out', 'vote', 'retract', 'alive', 'peed', 'help', 'meme', 'wolf_list', 'mylo', 'feedback', 'my_journal', 'players', 'rename_journal', 'speed_check', 'votecount', 'iaself', 'lssv'];
