@@ -22,7 +22,7 @@ Nothing open. New feedback lands in the snapshot below.
 
 # Feedback
 
-Snapshot of the `feedback` table. Resolved items (implemented, already covered, out-of-scope, or non-actionable) were **removed from the database** on **2026-11-14**.
+Snapshot of the `feedback` table. Resolved items (implemented, already covered, out-of-scope, or non-actionable) were **removed from the database** on **2026-12-19**.
 
 **Total entries:** 0
 
