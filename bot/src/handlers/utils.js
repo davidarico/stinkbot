@@ -156,6 +156,7 @@ async handleHelp(message) {
                 '`Wolf.vote @user` - Vote for a player (voting booth, day phase only)\n' +
                 '`Wolf.retract` - Retract your current vote\n' +
                 '`Wolf.alive` - Show all players currently alive\n' +
+                '`Wolf.dead` - 💀 Show all players currently dead\n' +
                 '`Wolf.players` - Show all players dead or alive\n' +
                 '`Wolf.my_journal` - 📔 Find your personal journal channel\n' +
                 '`Wolf.rename_journal <new-name>` - 📝 Rename your personal journal\n' +
@@ -245,7 +246,6 @@ async handleHelp(message) {
                     '`Wolf.role_config` - ⚙️ Show role configuration for current game\n' +
                     '`Wolf.kill @player` - 🔫 Removes Alive and adds Dead role\n' +   
                     '`Wolf.inlist` - Show all players signed up (mobile-friendly format)\n' +
-                    '`Wolf.dead` - 💀 Show all players currently dead\n' +
                     '`Wolf.unmod @user` or `Wolf.unmod me` - Remove Mod role (super user: anyone; mod: self only)', 
                 inline: false 
             },
