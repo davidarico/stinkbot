@@ -88,7 +88,10 @@ describe('Journal Handlers', () => {
     describe('ensureUserHasJournal', () => {
         it('returns early when the user already has a valid journal channel', async () => {
             const user = { id: 'user-1' };
-            const existingChannel = { id: 'journal-ch-id', name: 'alice-journal' };
+            const existingChannel = {
+                id: 'journal-ch-id', name: 'alice-journal',
+                permissionOverwrites: { cache: new Map([['user-1', { allow: { has: () => true } }]]), edit: jest.fn() },
+            };
 
             bot.db.query = jest.fn().mockResolvedValue({
                 rows: [{ channel_id: 'journal-ch-id' }],

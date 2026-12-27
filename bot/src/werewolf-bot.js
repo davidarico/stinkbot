@@ -112,7 +112,7 @@ class WerewolfBot {
                     console.log(`📔 Journal auto-fix skipped for ${guild.name}: ${result.error}`);
                     return;
                 }
-                console.log(`📔 Journal auto-fix finished for ${guild.name}: ${result.total} journals, ${result.failed.length} problem(s)`);
+                console.log(`📔 Journal auto-fix finished for ${guild.name}: ${result.total} journals, ${result.failed.length} problem(s), ${result.departed?.length ?? 0} owner(s) not in server`);
                 await this.reportJournalAutoFix(guild, why, result);
             } catch (error) {
                 console.error(`❌ Journal auto-fix failed for ${guild.name}:`, error);
@@ -135,9 +135,10 @@ class WerewolfBot {
             const modChannel = await this.client.channels.fetch(gameResult.rows[0].mod_chat_channel_id);
             if (!modChannel) return;
 
+            const departedText = this.describeDepartedJournals(result);
             const summary = result.failed.length > 0
-                ? `⚠️ Reapplied journal permissions after a category change (${why}). ${result.total} journals checked, ${result.failed.length} need attention:\n${result.failed.join('\n')}`
-                : `✅ Reapplied journal permissions after a category change (${why}). All ${result.total} journals are correct.`;
+                ? `⚠️ Reapplied journal permissions after a category change (${why}). ${result.total} journals checked, ${result.failed.length} need attention:${departedText}\n${result.failed.join('\n')}`
+                : `✅ Reapplied journal permissions after a category change (${why}). All ${result.total} journals are correct.${departedText}`;
 
             await modChannel.send(summary.slice(0, 1900));
         } catch (error) {

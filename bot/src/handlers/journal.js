@@ -1,6 +1,6 @@
 'use strict';
 
-const { PermissionFlagsBits, ChannelType, EmbedBuilder } = require('discord.js');
+const { PermissionFlagsBits, ChannelType, EmbedBuilder, OverwriteType, RESTJSONErrorCodes } = require('discord.js');
 const crypto = require('crypto');
 
 // https://discord.com/developers/docs/topics/permissions?pubDate=20250525
@@ -169,6 +169,7 @@ async ensureUserHasJournal(message, user) {
             // User already has a journal, verify the channel still exists
             const journalChannel = await this.client.channels.fetch(existingJournal.rows[0].channel_id).catch(() => null);
             if (journalChannel) {
+                await this.restoreJournalOwnerAccess(message.guild, journalChannel, user);
                 return; // Journal exists and channel is valid
             }
             // Channel doesn't exist, we'll create a new one
@@ -302,6 +303,21 @@ async ensureUserHasJournal(message, user) {
         console.error('Error ensuring user has journal:', error);
         // Don't throw error to avoid breaking the signup process
     }
+},
+
+// Players who left the server and came back can lack access to their own journal:
+// fixJournalPermissions skips owners who aren't in the server.
+async restoreJournalOwnerAccess(guild, journal, user) {
+    const access = journal.permissionOverwrites.cache.get(user.id);
+    if (access?.allow.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) return false;
+
+    await journal.permissionOverwrites.edit(user.id, {
+        ViewChannel: true,
+        SendMessages: true,
+        [PIN_PERMISSION]: true
+    }, { type: OverwriteType.Member });
+    this.logJournal(guild, `Restored owner access to ${journal.name} for ${user.id}`);
+    return true;
 },
 
 async handleMyJournal(message) {
@@ -561,6 +577,7 @@ async fixJournalPermissions(guild, onProgress = null) {
     }
 
     const failed = [];
+    const departed = []; // owner left the server: nothing to fix, signing up again restores access
     let processedCount = 0;
 
     // Get roles for permissions
@@ -576,15 +593,21 @@ async fixJournalPermissions(guild, onProgress = null) {
             // Look up the journal owner from the map
             const userId = journalMap.get(journal.id);
             let member = null;
+            let lookupError = null;
             if (userId) {
-                member = await guild.members.fetch(userId).catch(() => null);
+                member = await guild.members.fetch(userId).catch(error => {
+                    lookupError = error;
+                    return null;
+                });
             }
             if (!userId) {
                 failed.push(`\t${journal.name} has no user_id mapping in player_journals`);
                 await report(processedCount, allJournalChannels.length, journal.name, `${journal.name} has no user_id mapping`);
+            } else if (lookupError?.code === RESTJSONErrorCodes.UnknownMember || lookupError?.code === RESTJSONErrorCodes.UnknownUser) {
+                departed.push(journal.name);
             } else if (!member) {
-                failed.push(`\t${journal.name} user ${userId} not in server`);
-                await report(processedCount, allJournalChannels.length, journal.name, `${journal.name} user not found`);
+                failed.push(`\t${journal.name} could not look up user ${userId}: ${lookupError?.message ?? 'no member returned'}`);
+                await report(processedCount, allJournalChannels.length, journal.name, `${journal.name} user lookup failed`);
             }
 
             await report(processedCount, allJournalChannels.length, journal.name);
@@ -651,7 +674,13 @@ async fixJournalPermissions(guild, onProgress = null) {
         }
     }
 
-    return { total: allJournalChannels.length, failed };
+    return { total: allJournalChannels.length, failed, departed };
+},
+
+// Extra line for the fix_journals and auto-fix messages; empty when nobody has left
+describeDepartedJournals({ departed = [] }) {
+    if (departed.length === 0) return '';
+    return `\nℹ️ ${departed.length} belong${departed.length === 1 ? 's' : ''} to players who left the server. They get access back when they sign up again.`;
 },
 
 async handleFixJournals(message) {
@@ -677,9 +706,10 @@ async handleFixJournals(message) {
         return message.reply(`❌ ${result.error}`);
     }
 
+    const departedText = this.describeDepartedJournals(result);
     const finalText = result.failed.length > 0
-        ? `⚠️ Completed with issues for ${result.failed.length} journals:\n${result.failed.join('\n')}`
-        : `✅ Successfully fixed permissions for all ${result.total} journal channels.`;
+        ? `⚠️ Completed with issues for ${result.failed.length} journals:${departedText}\n${result.failed.join('\n')}`.slice(0, 2000)
+        : `✅ Successfully fixed permissions for all ${result.total} journal channels.${departedText}`;
 
     if (progressMsg) {
         await progressMsg.edit(finalText);
