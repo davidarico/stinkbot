@@ -752,235 +752,27 @@ async handleBalanceJournals(message) {
         // For exactly 50 journals, we split into 2 categories of 25 each
         const numCategoriesNeeded = totalJournals >= maxChannelsPerCategory ? Math.max(2, Math.ceil(totalJournals / maxChannelsPerCategory)) : 1;
 
-        // We need to split into multiple categories
-        const journalsPerCategory = Math.ceil(totalJournals / numCategoriesNeeded);
-        
-        await progressMsg.edit(`📚 Need to split ${totalJournals} journals into ${numCategoriesNeeded} categories. Creating/updating categories...`);
-        
-        // Handle category creation/renaming for proper alphabetical order
-        const newCategories = [];
-        
-        // Find the original "Journals" category
-        const originalJournalsCategory = message.guild.channels.cache.find(
-            channel => channel.type === ChannelType.GuildCategory && channel.name === 'Journals'
+        await progressMsg.edit(`📚 Splitting ${totalJournals} journals into ${numCategoriesNeeded} categories...`);
+
+        const { groups, movedCount, createdCount } = await this.distributeJournals(
+            message.guild, allJournalChannels, journalCategories, numCategoriesNeeded, 'Wolf.balance_journals',
+            text => progressMsg.edit(text)
         );
-        
-        for (let i = 0; i < numCategoriesNeeded; i++) {
-            const startIndex = i * journalsPerCategory;
-            const endIndex = Math.min((i + 1) * journalsPerCategory, totalJournals);
-            const startJournal = allJournalChannels[startIndex];
-            const endJournal = allJournalChannels[endIndex - 1];
-            
-            // Extract display names for category naming
-            const startName = startJournal.name.replace('-journal', '').toUpperCase();
-            const endName = endJournal.name.replace('-journal', '').toUpperCase();
-            
-            // Get first letter of start and last letter of end
-            const startLetter = startName.charAt(0);
-            const endLetter = endName.charAt(0);
-            
-            const categoryName = `Journals (${startLetter}-${endLetter})`;
-            
-            let category;
-            
-            if (i === 0 && originalJournalsCategory) {
-                // For the first category, rename the existing "Journals" category
-                await progressMsg.edit(`📝 Renaming "Journals" category to "${categoryName}"...`);
-                await originalJournalsCategory.setName(categoryName);
-                category = originalJournalsCategory;
-                this.logJournal(message.guild, `Renamed "Journals" to "${categoryName}"`);
-            } else {
-                // For subsequent categories, create new ones
-                category = message.guild.channels.cache.find(
-                    channel => channel.type === ChannelType.GuildCategory && channel.name === categoryName
-                );
-                
-                if (!category) {
-                    // Create new category
-                    await progressMsg.edit(`📝 Creating category "${categoryName}" (${i + 1}/${numCategoriesNeeded})...`);
-                    category = await message.guild.channels.create({
-                        name: categoryName,
-                        type: ChannelType.GuildCategory,
-                    });
-                    this.logJournal(message.guild, `Wolf.balance_journals created journal category "${categoryName}"`);
-
-                    // Discord creates it at the bottom of the server: put it after the previous
-                    // new category, or (the first one) where the old journal categories are
-                    await this.placeNewJournalCategory(message.guild, category, {
-                        previous: newCategories[i - 1] || null,
-                        existing: [...journalCategories.values()],
-                    }, 'Wolf.balance_journals');
-                }
-            }
-            
-            newCategories.push(category);
-        }
-
-        // First, move all journals to their appropriate categories
-        let movedCount = 0;
-        const movedJournals = []; // Track moved journals and their original permissions
-        
-        await progressMsg.edit(`📦 Moving journals to their appropriate categories...`);
-        
-        for (let i = 0; i < numCategoriesNeeded; i++) {
-            const startIndex = i * journalsPerCategory;
-            const endIndex = Math.min((i + 1) * journalsPerCategory, totalJournals);
-            const categoryJournals = allJournalChannels.slice(startIndex, endIndex);
-            
-            await progressMsg.edit(`📦 Moving journals to category "${newCategories[i].name}" (${i + 1}/${numCategoriesNeeded})...`);
-            
-            for (const journal of categoryJournals) {
-                if (journal.parent?.id !== newCategories[i].id) {
-                    // Store current permission overrides before moving the channel
-                    const currentPermissions = journal.permissionOverwrites.cache;
-                    
-                    // Move the channel to the new category
-                    await journal.setParent(newCategories[i].id);
-                    movedCount++;
-                    
-                    // Store the journal and its permissions for later restoration
-                    movedJournals.push({
-                        journal: journal,
-                        permissions: currentPermissions,
-                        targetCategory: newCategories[i]
-                    });
-                    
-                    this.logJournal(message.guild, `Moved journal "${journal.name}" to category "${newCategories[i].name}"`);
-                }
-            }
-        }
-        
-        if (movedCount > 0) {
-            await progressMsg.edit(`📦 Moved ${movedCount} journals. Waiting for Discord to process moves...`);
-        }
-        
-        // Now wait for Discord to process all the moves, then restore permissions
-        if (movedJournals.length > 0) {
-            console.log(`Waiting for Discord to process ${movedJournals.length} journal moves...`);
-            
-            // Poll for all moves to be recognized
-            let allMovesConfirmed = false;
-            let attempts = 0;
-            const maxAttempts = 15; // 15 seconds total
-            
-            while (!allMovesConfirmed && attempts < maxAttempts) {
-                // Wait 1 second before checking
-                await new Promise(resolve => setTimeout(resolve, 1000));
-                
-                // Refresh the Discord cache
-                await message.guild.channels.fetch();
-                
-                // Check if all moves have been processed
-                allMovesConfirmed = true;
-                for (const movedJournal of movedJournals) {
-                    const refreshedJournal = message.guild.channels.cache.get(movedJournal.journal.id);
-                    if (!refreshedJournal || refreshedJournal.parent?.id !== movedJournal.targetCategory.id) {
-                        allMovesConfirmed = false;
-                        break;
-                    }
-                }
-                
-                attempts++;
-                if (!allMovesConfirmed) {
-                    console.log(`⏳ Waiting for Discord to process journal moves... (attempt ${attempts}/${maxAttempts})`);
-                    await progressMsg.edit(`⏳ Waiting for Discord to process journal moves... (${attempts}/${maxAttempts} seconds)`);
-                }
-            }
-            
-            if (allMovesConfirmed) {
-                console.log(`✅ All journal moves confirmed, restoring permissions...`);
-                await progressMsg.edit(`🔐 Restoring permissions for ${movedJournals.length} moved journals...`);
-                
-                let restoredCount = 0;
-                // Now restore permissions for all moved journals
-                for (const movedJournal of movedJournals) {
-                    try {
-                        for (const [id, permission] of movedJournal.permissions) {
-                            const permissionData = {};
-                            
-                            // Check each permission flag and set it appropriately
-                            const permissions = [
-                                PermissionFlagsBits.ViewChannel,
-                                PermissionFlagsBits.SendMessages,
-                                PermissionFlagsBits.ReadMessageHistory,
-                                PermissionFlagsBits.AttachFiles,
-                                PermissionFlagsBits.EmbedLinks,
-                                PermissionFlagsBits.UseExternalEmojis,
-                                PermissionFlagsBits.AddReactions
-                            ];
-                            
-                            for (const perm of permissions) {
-                                if (permission.allow.has(perm)) {
-                                    permissionData[perm] = true;
-                                } else if (permission.deny.has(perm)) {
-                                    permissionData[perm] = false;
-                                }
-                                // If neither allow nor deny, don't set the permission (inherits from category)
-                            }
-                            
-                            if (Object.keys(permissionData).length > 0) {
-                                await movedJournal.journal.permissionOverwrites.edit(id, permissionData);
-                            }
-                        }
-                        restoredCount++;
-                        // Update progress every 10 journals or for the first few
-                        if (restoredCount <= 5 || restoredCount % 10 === 0 || restoredCount === movedJournals.length) {
-                            await progressMsg.edit(`🔐 Restoring permissions... (${restoredCount}/${movedJournals.length} journals)`);
-                        }
-                        console.log(`✅ Restored permissions for journal channel: ${movedJournal.journal.name}`);
-                    } catch (permissionError) {
-                        console.error(`⚠️ Warning: Could not restore permissions for journal channel ${movedJournal.journal.name}:`, permissionError);
-                    }
-                }
-            } else {
-                console.warn(`⚠️ Not all journal moves were confirmed after ${maxAttempts} attempts`);
-                await progressMsg.edit(`⚠️ Not all journal moves were confirmed after ${maxAttempts} attempts. Continuing anyway...`);
-            }
-        }
-        
-        // Alphabetize journals within each category
-        await progressMsg.edit(`🔤 Alphabetizing journals within each category...`);
-        for (let i = 0; i < numCategoriesNeeded; i++) {
-            await progressMsg.edit(`🔤 Alphabetizing journals in "${newCategories[i].name}" (${i + 1}/${numCategoriesNeeded})...`);
-            await this.alphabetizeJournalsInCategory(message.guild, newCategories[i]);
-        }
-
-        // Clean up old empty categories (except the original 'Journals' category)
-        await progressMsg.edit(`🧹 Cleaning up empty categories...`);
-        for (const category of journalCategories.values()) {
-            if (category.name !== 'Journals' && category.children?.cache.size === 0) {
-                this.logJournal(message.guild, `Wolf.balance_journals deleting empty journal category "${category.name}"`);
-                await category.delete();
-            }
-        }
-        this.logJournal(message.guild, `Category order after Wolf.balance_journals: ${this.describeCategoryOrder(message.guild)}`);
 
         const embed = new EmbedBuilder()
             .setTitle('📚 Journal Categories Balanced')
             .setDescription(`Successfully reorganized ${totalJournals} journals into ${numCategoriesNeeded} categories.`)
             .addFields(
                 { name: 'Total Journals', value: totalJournals.toString(), inline: true },
-                { name: 'Categories Created', value: numCategoriesNeeded.toString(), inline: true },
+                { name: 'Categories Created', value: createdCount.toString(), inline: true },
                 { name: 'Journals Moved', value: movedCount.toString(), inline: true }
             )
             .setColor(0x00AE86);
 
-        // Add category breakdown
-        let categoryBreakdown = '';
-        for (let i = 0; i < newCategories.length; i++) {
-            const startIndex = i * journalsPerCategory;
-            const endIndex = Math.min((i + 1) * journalsPerCategory, totalJournals);
-            const startJournal = allJournalChannels[startIndex];
-            const endJournal = allJournalChannels[endIndex - 1];
-            const startName = startJournal.name.replace('-journal', '').toUpperCase();
-            const endName = endJournal.name.replace('-journal', '').toUpperCase();
-            const startLetter = startName.charAt(0);
-            const endLetter = endName.charAt(0);
-            const journalCount = endIndex - startIndex;
-            
-            categoryBreakdown += `• **${newCategories[i].name}**: ${journalCount} journals (${startLetter}-${endLetter})\n`;
-        }
-        
+        const categoryBreakdown = groups
+            .map(group => `• **${group.name}**: ${group.journals.length} journals`)
+            .join('\n');
+
         embed.addFields({ name: 'Category Breakdown', value: categoryBreakdown });
 
         await progressMsg.edit({ embeds: [embed] });
@@ -1369,198 +1161,126 @@ async performJournalRebalancing(guild, allJournalChannels, journalCategories) {
     this.logJournal(guild, `Rebalancing ${totalJournals} journals into ${numCategoriesNeeded} categories of up to ${journalsPerCategory} (now: ${categorySizes})`);
     this.logJournal(guild, `Category order before rebalance: ${this.describeCategoryOrder(guild)}`);
 
-    // Handle category creation/renaming for proper alphabetical order
-    const newCategories = [];
-    
-    // Find the original "Journals" category (used for rename + as source for permissions on new categories)
-    const originalJournalsCategory = guild.channels.cache.find(
-        channel => channel.type === ChannelType.GuildCategory && channel.name === 'Journals'
+    const { movedCount } = await this.distributeJournals(
+        guild, allJournalChannels, journalCategories, numCategoriesNeeded, 'Journal rebalance'
     );
-    // Capture permission overwrites to copy to any newly created categories (so they don't start with no permissions)
-    const categoryPermissionOverwrites = (originalJournalsCategory ?? journalCategories.values().next().value)
-        ?.permissionOverwrites?.cache?.map(overwrite => ({
-            id: overwrite.id,
-            allow: overwrite.allow.bitfield,
-            deny: overwrite.deny.bitfield,
-        })) ?? [];
 
-    for (let i = 0; i < numCategoriesNeeded; i++) {
-        const startIndex = i * journalsPerCategory;
-        const endIndex = Math.min((i + 1) * journalsPerCategory, totalJournals);
-        const startJournal = allJournalChannels[startIndex];
-        const endJournal = allJournalChannels[endIndex - 1];
-        
-        // Extract display names for category naming
-        const startName = startJournal.name.replace('-journal', '').toUpperCase();
-        const endName = endJournal.name.replace('-journal', '').toUpperCase();
-        
-        // Get first letter of start and last letter of end
-        const startLetter = startName.charAt(0);
-        const endLetter = endName.charAt(0);
-        
-        const categoryName = `Journals (${startLetter}-${endLetter})`;
-        
-        let category;
-        
-        if (i === 0 && originalJournalsCategory) {
-            // For the first category, rename the existing "Journals" category
-            await originalJournalsCategory.setName(categoryName);
-            category = originalJournalsCategory;
-            this.logJournal(guild, `Renamed "Journals" to "${categoryName}"`);
-        } else {
-            // For subsequent categories, create new ones
-            category = guild.channels.cache.find(
-                channel => channel.type === ChannelType.GuildCategory && channel.name === categoryName
-            );
-            
-            if (!category) {
-                // Create new category, copying permissions from the original Journals category so the category isn't left with no permissions
-                category = await guild.channels.create({
-                    name: categoryName,
-                    type: ChannelType.GuildCategory,
-                    permissionOverwrites: categoryPermissionOverwrites,
-                });
-                this.logJournal(guild, `Created journal category "${categoryName}"`);
-
-                // Discord creates it at the bottom of the server: put it after the previous
-                // new category, or (the first one) where the old journal categories are
-                await this.placeNewJournalCategory(guild, category, {
-                    previous: newCategories[i - 1] || null,
-                    existing: [...journalCategories.values()],
-                }, 'Journal rebalance');
-            }
-        }
-        
-        newCategories.push(category);
-    }
-
-    // Move journals to their appropriate categories
-    let movedCount = 0;
-    const movedJournals = []; // Track moved journals and their original permissions
-    
-    for (let i = 0; i < numCategoriesNeeded; i++) {
-        const startIndex = i * journalsPerCategory;
-        const endIndex = Math.min((i + 1) * journalsPerCategory, totalJournals);
-        const categoryJournals = allJournalChannels.slice(startIndex, endIndex);
-        
-        for (const journal of categoryJournals) {
-            if (journal.parent?.id !== newCategories[i].id) {
-                // Store current permission overrides before moving the channel
-                const currentPermissions = journal.permissionOverwrites.cache;
-                
-                // Move the channel to the new category
-                await journal.setParent(newCategories[i].id);
-                movedCount++;
-                
-                // Store the journal and its permissions for later restoration
-                movedJournals.push({
-                    journal: journal,
-                    permissions: currentPermissions,
-                    targetCategory: newCategories[i]
-                });
-                
-                this.logJournal(guild, `Moved journal "${journal.name}" to category "${newCategories[i].name}"`);
-            }
-        }
-    }
-    
-    // Now wait for Discord to process all the moves, then restore permissions
-    if (movedJournals.length > 0) {
-        console.log(`Waiting for Discord to process ${movedJournals.length} journal moves...`);
-        
-        // Poll for all moves to be recognized
-        let allMovesConfirmed = false;
-        let attempts = 0;
-        const maxAttempts = 15; // 15 seconds total
-        
-        while (!allMovesConfirmed && attempts < maxAttempts) {
-            // Wait 1 second before checking
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            
-            // Refresh the Discord cache
-            await guild.channels.fetch();
-            
-            // Check if all moves have been processed
-            allMovesConfirmed = true;
-            for (const movedJournal of movedJournals) {
-                const refreshedJournal = guild.channels.cache.get(movedJournal.journal.id);
-                if (!refreshedJournal || refreshedJournal.parent?.id !== movedJournal.targetCategory.id) {
-                    allMovesConfirmed = false;
-                    break;
-                }
-            }
-            
-            attempts++;
-            if (!allMovesConfirmed) {
-                console.log(`⏳ Waiting for Discord to process journal moves... (attempt ${attempts}/${maxAttempts})`);
-            }
-        }
-        
-        if (allMovesConfirmed) {
-            console.log(`✅ All journal moves confirmed, restoring permissions...`);
-            
-            // Now restore permissions for all moved journals using fresh references
-            for (const movedJournal of movedJournals) {
-                try {
-                    // Get a fresh reference to the channel after the move
-                    const freshJournal = guild.channels.cache.get(movedJournal.journal.id);
-                    if (!freshJournal) {
-                        console.warn(`⚠️ Could not find fresh reference for journal ${movedJournal.journal.name}`);
-                        continue;
-                    }
-                    
-                    for (const [id, permission] of movedJournal.permissions) {
-                        const permissionData = {};
-                        
-                        // Check each permission flag and set it appropriately
-                        const permissions = [
-                            PermissionFlagsBits.ViewChannel,
-                            PermissionFlagsBits.SendMessages,
-                            PermissionFlagsBits.ReadMessageHistory,
-                            PermissionFlagsBits.AttachFiles,
-                            PermissionFlagsBits.EmbedLinks,
-                            PermissionFlagsBits.UseExternalEmojis,
-                            PermissionFlagsBits.AddReactions
-                        ];
-                        
-                        for (const perm of permissions) {
-                            if (permission.allow.has(perm)) {
-                                permissionData[perm] = true;
-                            } else if (permission.deny.has(perm)) {
-                                permissionData[perm] = false;
-                            }
-                            // If neither allow nor deny, don't set the permission (inherits from category)
-                        }
-                        
-                        if (Object.keys(permissionData).length > 0) {
-                            await freshJournal.permissionOverwrites.edit(id, permissionData);
-                        }
-                    }
-                    console.log(`✅ Restored permissions for journal channel: ${movedJournal.journal.name}`);
-                } catch (permissionError) {
-                    console.error(`⚠️ Warning: Could not restore permissions for journal channel ${movedJournal.journal.name}:`, permissionError);
-                }
-            }
-        } else {
-            console.warn(`⚠️ Not all journal moves were confirmed after ${maxAttempts} attempts`);
-        }
-    }
-    
-    // Alphabetize journals within each category
-    for (let i = 0; i < numCategoriesNeeded; i++) {
-        await this.alphabetizeJournalsInCategory(guild, newCategories[i]);
-    }
-
-    // Clean up old empty categories (except the original 'Journals' category)
-    for (const category of journalCategories.values()) {
-        if (category.name !== 'Journals' && category.children?.cache.size === 0) {
-            this.logJournal(guild, `Deleting empty journal category "${category.name}"`);
-            await category.delete();
-        }
-    }
-
-    this.logJournal(guild, `Category order after rebalance: ${this.describeCategoryOrder(guild)}`);
     console.log(`✅ Rebalanced ${totalJournals} journals: moved ${movedCount} journals into ${numCategoriesNeeded} categories`);
+},
+
+// Splits journals (already sorted alphabetically) evenly over `categoryCount` categories.
+// Shared by the automatic rebalance and Wolf.balance_journals.
+//
+// Existing categories are kept and renamed when their letter range shifts, so only the
+// journals on the wrong side of a boundary move. Moves keep each journal's own
+// permissions (moveJournalToCategory), so there is nothing to restore afterwards.
+async distributeJournals(guild, sortedJournals, journalCategories, categoryCount, reason, onProgress = async () => {}) {
+    const existing = [...journalCategories.values()];
+    const perCategory = Math.ceil(sortedJournals.length / categoryCount);
+    const firstLetter = journal => journal.name.replace('-journal', '').toUpperCase().charAt(0);
+
+    const groups = [];
+    for (let i = 0; i < categoryCount; i++) {
+        const journals = sortedJournals.slice(i * perCategory, (i + 1) * perCategory);
+        groups.push({
+            journals,
+            name: `Journals (${firstLetter(journals[0])}-${firstLetter(journals[journals.length - 1])})`,
+            category: null,
+        });
+    }
+
+    // Give each group the existing category that already holds most of its journals
+    const unused = new Set(existing);
+    const matches = groups
+        .flatMap(group => existing.map(category => ({
+            group,
+            category,
+            overlap: group.journals.filter(journal => journal.parentId === category.id).length,
+        })))
+        .sort((a, b) => b.overlap - a.overlap);
+    for (const { group, category } of matches) {
+        if (group.category || !unused.has(category)) continue;
+        group.category = category;
+        unused.delete(category);
+    }
+
+    // Only create a category when there are fewer than we need
+    let createdCount = 0;
+    for (let i = 0; i < groups.length; i++) {
+        if (groups[i].category) continue;
+        await onProgress(`📝 Creating category "${groups[i].name}"...`);
+        groups[i].category = await guild.channels.create({
+            name: groups[i].name,
+            type: ChannelType.GuildCategory,
+            permissionOverwrites: existing[0]?.permissionOverwrites?.cache?.map(overwrite => ({
+                id: overwrite.id,
+                allow: overwrite.allow.bitfield,
+                deny: overwrite.deny.bitfield,
+            })) ?? [],
+        });
+        createdCount++;
+        this.logJournal(guild, `Created journal category "${groups[i].name}"`);
+
+        // Discord creates it at the bottom of the server: put it next to the others
+        await this.placeNewJournalCategory(guild, groups[i].category, {
+            previous: groups[i - 1]?.category || null,
+            existing,
+        }, reason);
+    }
+
+    // Move the journals that are in the wrong category, always into one that has room
+    const childCount = category => guild.channels.cache.filter(channel => channel.parentId === category.id).size;
+    const pending = groups.flatMap(group => group.journals
+        .filter(journal => journal.parentId !== group.category.id)
+        .map(journal => ({ journal, group })));
+    if (pending.length > 0) {
+        await onProgress(`📦 Moving ${pending.length} journals...`);
+    }
+    let movedCount = 0;
+    while (pending.length > 0) {
+        const next = pending.findIndex(({ group }) => childCount(group.category) < 50);
+        if (next === -1) {
+            console.warn(`⚠️ [${guild.name}] ${reason}: categories are full, ${pending.length} journals left where they are`);
+            break;
+        }
+        const [{ journal, group }] = pending.splice(next, 1);
+        try {
+            await this.moveJournalToCategory(journal, group.category);
+            movedCount++;
+            this.logJournal(guild, `Moved journal "${journal.name}" to category "${group.name}"`);
+        } catch (error) {
+            console.error(`Error moving journal ${journal.name} to "${group.name}":`, error);
+        }
+    }
+
+    // Remove leftover categories before the slower steps, and only if nothing is in them
+    for (const category of unused) {
+        if (childCount(category) > 0) continue;
+        this.logJournal(guild, `Deleting empty journal category "${category.name}"`);
+        try {
+            await category.delete();
+        } catch (error) {
+            console.error(`Error deleting empty journal category "${category.name}":`, error);
+        }
+    }
+
+    // Discord allows about two renames per channel every 10 minutes and discord.js waits
+    // that out, so don't hold up a signup for it
+    for (const { category, name } of groups) {
+        const oldName = category.name;
+        if (oldName === name) continue;
+        category.setName(name)
+            .then(() => this.logJournal(guild, `Renamed "${oldName}" to "${name}"`))
+            .catch(error => console.error(`Error renaming journal category "${oldName}" to "${name}":`, error));
+    }
+
+    await onProgress('🔤 Alphabetizing journals within each category...');
+    for (const { category } of groups) {
+        await this.alphabetizeJournalsInCategory(guild, category);
+    }
+
+    this.logJournal(guild, `Category order after ${reason}: ${this.describeCategoryOrder(guild)}`);
+    return { groups, movedCount, createdCount };
 },
 
 async checkAndRebalanceJournals(guild) {
